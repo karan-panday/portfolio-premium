@@ -21,6 +21,8 @@ data/
 *.sqlite-shm
 *.db
 uploads/
+!public/uploads/
+!public/uploads/**
 
 # OS / editor
 .DS_Store
@@ -39,3 +41,5 @@ yarn-error.log*
 .cache/
 .vite/
 .turbo/
+
+.vercel
