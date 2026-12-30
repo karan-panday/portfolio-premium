@@ -1,9 +1,10 @@
+
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { ArrowLeft, LoaderCircle } from 'lucide-react';
 import seed from '../shared/content.json';
 import type { Content } from './types';
-import { api } from './lib/api';
+import { supabase } from './lib/supabase';
 import Header from './components/Header';
 import { applyLanguage, effectiveLanguage } from './lib/i18n';
 import { PageLoader, reducedMotion } from './components/Motion';
@@ -19,9 +20,19 @@ export default function App() {
   const overlay = useRef<HTMLDivElement>(null);
   const navigating = useRef(false);
   const entranceDelay = useRef(loading ? 0.82 : 0);
+
   const refresh = useCallback(async () => {
     try {
-      const latest = await api<Content>('/content');
+      const { data, error } = await supabase
+        .from('portfolio_content')
+        .select('document')
+        .eq('id', 1)
+        .single();
+
+      if (error) throw error;
+
+      const latest = data.document as Content;
+
       setContent((current) =>
         JSON.stringify(current) === JSON.stringify(latest) ? current : latest,
       );
@@ -32,10 +43,12 @@ export default function App() {
       );
     }
   }, []);
+
   useEffect(() => {
     void refresh();
     const interval = setInterval(refresh, 45000);
     window.addEventListener('focus', refresh);
+
     const pop = () => {
       entranceDelay.current = 0;
       setRoute(window.location.pathname);
@@ -47,49 +60,67 @@ export default function App() {
         else window.scrollTo(0, 0);
       }, 100);
     };
+
     window.addEventListener('popstate', pop);
+
     return () => {
       clearInterval(interval);
       window.removeEventListener('focus', refresh);
       window.removeEventListener('popstate', pop);
     };
   }, [refresh]);
+
   useEffect(() => {
     document.title = route.startsWith('/admin')
       ? `${content.profile.brand}. / Studio`
       : `${content.profile.name} - ${content.profile.role}`;
   }, [content.profile, route]);
+
   const navigate = useCallback((to: string) => {
     if (navigating.current) return;
+
     const target = new URL(to, window.location.origin);
+
     if (target.pathname === window.location.pathname) {
       if (target.hash)
         document
           .querySelector(target.hash)
           ?.scrollIntoView({ behavior: reducedMotion() ? 'instant' : 'smooth' });
-      else window.scrollTo({ top: 0, behavior: reducedMotion() ? 'instant' : 'smooth' });
+      else
+        window.scrollTo({
+          top: 0,
+          behavior: reducedMotion() ? 'instant' : 'smooth',
+        });
       return;
     }
+
     const apply = () => {
       entranceDelay.current = 0;
       window.history.pushState({}, '', target.pathname + target.hash);
       setRoute(target.pathname);
       window.scrollTo(0, 0);
+
       requestAnimationFrame(() =>
         document.getElementById('main-content')?.focus({ preventScroll: true }),
       );
+
       if (target.hash)
         setTimeout(
           () =>
-            document.getElementById(target.hash.slice(1))?.scrollIntoView({ behavior: 'instant' }),
+            document
+              .getElementById(target.hash.slice(1))
+              ?.scrollIntoView({ behavior: 'instant' }),
           140,
         );
     };
+
     if (reducedMotion() || !overlay.current) {
       apply();
       return;
     }
+
     navigating.current = true;
+
     gsap
       .timeline({
         onComplete: () => {
@@ -97,26 +128,41 @@ export default function App() {
         },
       })
       .set(overlay.current, { yPercent: 100 })
-      .to(overlay.current, { yPercent: 0, duration: 0.5, ease: 'power4.inOut' })
+      .to(overlay.current, {
+        yPercent: 0,
+        duration: 0.5,
+        ease: 'power4.inOut',
+      })
       .call(apply)
-      .to(overlay.current, { yPercent: -100, duration: 0.65, ease: 'power4.inOut', delay: 0.05 })
+      .to(overlay.current, {
+        yPercent: -100,
+        duration: 0.65,
+        ease: 'power4.inOut',
+        delay: 0.05,
+      })
       .set(overlay.current, { yPercent: 100 });
   }, []);
+
   const isAdmin = route.startsWith('/admin');
   const [visitorLang, setVisitorLang] = useState('');
   const language = effectiveLanguage(content.settings);
+
   useEffect(() => {
     if (!isAdmin) applyLanguage(language);
   }, [language, isAdmin, visitorLang]);
+
   const slug = route.startsWith('/projects/')
     ? route.slice('/projects/'.length).replace(/\/$/, '')
     : '';
+
   const project = content.projects.find((item) => item.slug === slug);
+
   return (
     <>
       <a className="skip-link" href="#main-content">
         Skip to content
       </a>
+
       {!isAdmin && (
         <Header
           profile={content.profile}
@@ -127,6 +173,7 @@ export default function App() {
           onLanguage={setVisitorLang}
         />
       )}
+
       <div id="main-content" tabIndex={-1} translate={isAdmin ? 'no' : undefined}>
         {isAdmin ? (
           <Suspense
@@ -137,12 +184,25 @@ export default function App() {
               </div>
             }
           >
-            <Admin content={content} onContentChange={setContent} navigate={navigate} />
+            <Admin
+              content={content}
+              onContentChange={setContent}
+              navigate={navigate}
+            />
           </Suspense>
         ) : route === '/' ? (
-          <Portfolio content={content} navigate={navigate} entranceDelay={entranceDelay.current} />
+          <Portfolio
+            content={content}
+            navigate={navigate}
+            entranceDelay={entranceDelay.current}
+          />
         ) : project ? (
-          <ProjectDetail key={project.id} project={project} content={content} navigate={navigate} />
+          <ProjectDetail
+            key={project.id}
+            project={project}
+            content={content}
+            navigate={navigate}
+          />
         ) : (
           <main className="not-found">
             <span className="eyebrow">404 / A SMALL DETOUR</span>
@@ -165,6 +225,7 @@ export default function App() {
           </main>
         )}
       </div>
+
       {loading && !isAdmin && (
         <PageLoader
           brand={content.profile.brand}
@@ -172,6 +233,7 @@ export default function App() {
           onComplete={() => setLoading(false)}
         />
       )}
+
       <div className="page-transition-shell" aria-hidden="true">
         <div ref={overlay} className="page-transition">
           <span>{content.profile.brand}.</span>

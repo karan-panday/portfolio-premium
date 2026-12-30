@@ -1,3 +1,4 @@
+
 export interface Profile {
   name: string;
   firstName: string;
@@ -136,7 +137,7 @@ export interface Message {
   email: string;
   message: string;
   created_at: string;
-  is_read: number;
+  is_read: boolean | number;
 }
 
 export type Navigate = (to: string) => void;

@@ -1,3 +1,4 @@
+
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowDown,
@@ -34,7 +35,8 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { api, setCsrfToken, uploadImage } from "../lib/api";
+import { supabase } from "../lib/supabase";
+import { uploadImage } from "../lib/api";
 import type {
   AuthState,
   Content,
@@ -67,6 +69,7 @@ type Tab =
   | "language"
   | "inbox"
   | "security";
+
 const tabs: { id: Tab; label: string; icon: typeof UserRound }[] = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "profile", label: "My profile", icon: UserRound },
@@ -81,11 +84,14 @@ const tabs: { id: Tab; label: string; icon: typeof UserRound }[] = [
   { id: "inbox", label: "Inbox", icon: Mail },
   { id: "security", label: "Security", icon: ShieldCheck },
 ];
+
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+
 const errorText = (error: unknown) =>
   error instanceof Error
     ? error.message
     : "Something went wrong. Please try again.";
+
 const slugify = (value: string) =>
   value
     .toLowerCase()
@@ -102,24 +108,54 @@ function PasswordForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+
     const form = event.currentTarget;
     const values = Object.fromEntries(new FormData(form));
+
     setError("");
     setSuccess(false);
+
     if (values.newPassword !== values.confirmPassword) {
       setError("The password confirmation does not match.");
       return;
     }
+
     setBusy(true);
+
     try {
-      const next = await api<AuthState>("/auth/password", {
-        method: "POST",
-        body: JSON.stringify(values),
+      const { data: userData, error: userError } =
+        await supabase.auth.getUser();
+
+      if (userError || !userData.user?.email) {
+        throw new Error("Your session has expired. Please sign in again.");
+      }
+
+      const { error: verifyError } =
+        await supabase.auth.signInWithPassword({
+          email: userData.user.email,
+          password: String(values.currentPassword),
+        });
+
+      if (verifyError) {
+        throw new Error("Your current password is incorrect.");
+      }
+
+      const { error: updateError } = await supabase.auth.updateUser({
+        password: String(values.newPassword),
       });
-      setCsrfToken(next.csrfToken);
-      onAuthChange(next);
+
+      if (updateError) throw updateError;
+
+      onAuthChange({
+        authenticated: true,
+        mustChangePassword: false,
+        csrfToken: "",
+        username: userData.user.email,
+      });
+
       form.reset();
       setSuccess(true);
     } catch (error) {
@@ -128,6 +164,7 @@ function PasswordForm({
       setBusy(false);
     }
   };
+
   return (
     <form className="admin-form password-form" onSubmit={submit}>
       <Field label="Current password">
@@ -139,6 +176,7 @@ function PasswordForm({
           maxLength={128}
         />
       </Field>
+
       <Field
         label="New password"
         hint="At least 10 characters, including letters and numbers."
@@ -153,6 +191,7 @@ function PasswordForm({
           required
         />
       </Field>
+
       <Field label="Confirm new password">
         <input
           type="password"
@@ -163,17 +202,20 @@ function PasswordForm({
           required
         />
       </Field>
+
       {error && (
         <p className="form-error" role="alert">
           {error}
         </p>
       )}
+
       {success && (
         <p className="admin-success" role="status">
           <CheckCheck size={17} />
-          Password updated. Sessions on other devices have been ended.
+          Password updated successfully.
         </p>
       )}
+
       <button type="submit" className="button primary" disabled={busy}>
         {busy ? (
           <LoaderCircle size={16} className="spin" />
@@ -201,12 +243,15 @@ function ProjectEditor({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [slugTouched, setSlugTouched] = useState(!!project.id);
+
   const change = <K extends keyof Project>(key: K, value: Project[K]) =>
     setDraft((current) => ({ ...current, [key]: value }));
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
     setBusy(true);
+
     try {
       const body = {
         ...draft,
@@ -219,10 +264,38 @@ function ProjectEditor({
           .map((value) => value.trim())
           .filter(Boolean),
       };
-      await api(`/admin/projects${project.id ? `/${project.id}` : ""}`, {
-        method: project.id ? "PUT" : "POST",
-        body: JSON.stringify(body),
-      });
+
+      const { data, error: fetchError } = await supabase
+        .from("portfolio_content")
+        .select("document")
+        .eq("id", 1)
+        .single();
+
+      if (fetchError) throw fetchError;
+
+      const current = data.document as Content;
+
+      const updatedProjects = project.id
+        ? current.projects.map((item) =>
+            item.id === project.id
+              ? { ...body, id: project.id }
+              : item,
+          )
+        : [...current.projects, { ...body, id: crypto.randomUUID() }];
+
+      const { error: saveError } = await supabase
+        .from("portfolio_content")
+        .upsert({
+          id: 1,
+          document: {
+            ...current,
+            projects: updatedProjects,
+          },
+          updated_at: new Date().toISOString(),
+        });
+
+      if (saveError) throw saveError;
+
       await onSaved();
       onClose();
     } catch (error) {
@@ -231,6 +304,7 @@ function ProjectEditor({
       setBusy(false);
     }
   };
+
   return (
     <Modal
       title={project.id ? "Edit project" : "Add project"}
@@ -242,6 +316,7 @@ function ProjectEditor({
       <p className="admin-muted">
         Saved projects are published directly to the portfolio.
       </p>
+
       <form className="admin-form" onSubmit={submit}>
         <ImageField
           value={draft.image}
@@ -249,6 +324,7 @@ function ProjectEditor({
           label="Project cover"
           onError={setError}
         />
+
         <div className="admin-form-grid">
           <Field label="Project title">
             <input
@@ -261,6 +337,7 @@ function ProjectEditor({
               }}
             />
           </Field>
+
           <Field
             label="URL slug"
             hint="Use lowercase letters, numbers, and hyphens."
@@ -275,6 +352,7 @@ function ProjectEditor({
               }}
             />
           </Field>
+
           <Field label="Category">
             <select
               value={draft.category}
@@ -286,6 +364,7 @@ function ProjectEditor({
               <option>Event Organization</option>
             </select>
           </Field>
+
           <Field label="Year">
             <input
               value={draft.year}
@@ -293,6 +372,7 @@ function ProjectEditor({
               onChange={(event) => change("year", event.target.value)}
             />
           </Field>
+
           <Field label="Short summary" wide>
             <textarea
               value={draft.summary}
@@ -302,6 +382,7 @@ function ProjectEditor({
               onChange={(event) => change("summary", event.target.value)}
             />
           </Field>
+
           <Field label="My role (optional)">
             <input
               value={draft.role || ""}
@@ -309,6 +390,7 @@ function ProjectEditor({
               onChange={(event) => change("role", event.target.value)}
             />
           </Field>
+
           <Field label="Project description" wide>
             <textarea
               value={draft.description}
@@ -318,6 +400,7 @@ function ProjectEditor({
               onChange={(event) => change("description", event.target.value)}
             />
           </Field>
+
           <Field label="Approach / challenge" wide>
             <textarea
               value={draft.challenge}
@@ -326,12 +409,14 @@ function ProjectEditor({
               onChange={(event) => change("challenge", event.target.value)}
             />
           </Field>
+
           <Field label="Technologies" hint="Separate items with commas.">
             <input
               value={tools}
               onChange={(event) => setTools(event.target.value)}
             />
           </Field>
+
           <Field label="Live project URL (optional)">
             <input
               type="url"
@@ -340,13 +425,15 @@ function ProjectEditor({
               onChange={(event) => change("url", event.target.value)}
             />
           </Field>
+
           <Field label="Cover image URL (optional)" wide>
             <input
               value={draft.image}
-              placeholder="/uploads/... or https://..."
+              placeholder="https://..."
               onChange={(event) => change("image", event.target.value)}
             />
           </Field>
+
           <Field
             label="Project gallery (optional)"
             wide
@@ -359,6 +446,7 @@ function ProjectEditor({
             />
           </Field>
         </div>
+
         <label className="gallery-upload text-button">
           <ImagePlus size={16} /> Add gallery image
           <input
@@ -367,7 +455,9 @@ function ProjectEditor({
             onChange={async (event) => {
               const file = event.target.files?.[0];
               if (!file) return;
+
               setBusy(true);
+
               try {
                 const url = await uploadImage(file);
                 setGallery((current) =>
@@ -382,6 +472,7 @@ function ProjectEditor({
             }}
           />
         </label>
+
         <label className="admin-checkbox">
           <input
             type="checkbox"
@@ -390,11 +481,13 @@ function ProjectEditor({
           />
           Feature this project
         </label>
+
         {error && (
           <p className="form-error" role="alert">
             {error}
           </p>
         )}
+
         <div className="modal-actions">
           <button type="button" className="button secondary" onClick={onClose}>
             Cancel
@@ -438,42 +531,101 @@ export default function Admin({
   const [mobile, setMobile] = useState(
     () => window.matchMedia("(max-width: 900px)").matches,
   );
+
   const sidebarRef = useRef<HTMLElement>(null);
+
   const updateAuth = (next: AuthState) => {
-    setCsrfToken(next.csrfToken);
     setAuth(next);
   };
+
+  // Supabase authentication state
   useEffect(() => {
-    api<AuthState>("/auth/me")
-      .then(updateAuth)
-      .catch((error) => setError(errorText(error)));
+    let mounted = true;
+
+    const applySession = async () => {
+      const { data, error } = await supabase.auth.getSession();
+
+      if (!mounted) return;
+
+      if (error) {
+        setError(error.message);
+        setAuth({
+          authenticated: false,
+          mustChangePassword: false,
+          csrfToken: "",
+        });
+        return;
+      }
+
+      const user = data.session?.user;
+
+      setAuth({
+        authenticated: Boolean(user),
+        mustChangePassword: false,
+        csrfToken: "",
+        username: user?.email,
+      });
+    };
+
+    applySession();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!mounted) return;
+
+      const user = session?.user;
+
+      setAuth({
+        authenticated: Boolean(user),
+        mustChangePassword: false,
+        csrfToken: "",
+        username: user?.email,
+      });
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
   }, []);
+
   useEffect(() => {
     const query = window.matchMedia("(max-width: 900px)");
     const change = () => setMobile(query.matches);
+
     query.addEventListener("change", change);
     return () => query.removeEventListener("change", change);
   }, []);
+
   useEffect(() => {
     if (!sidebar || !mobile || !sidebarRef.current) return;
+
     const panel = sidebarRef.current;
     const previous = document.activeElement as HTMLElement | null;
     const before = document.documentElement.style.overflow;
+
     document.documentElement.style.overflow = "hidden";
+
     const controls = () =>
       Array.from(
         panel.querySelectorAll<HTMLElement>("a[href], button:not(:disabled)"),
       ).filter((element) => element.getClientRects().length);
+
     controls()[0]?.focus();
+
     const keyboard = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
         setSidebar(false);
       }
+
       if (event.key !== "Tab") return;
+
       const items = controls();
       const first = items[0];
       const last = items[items.length - 1];
+
       if (event.shiftKey && document.activeElement === first) {
         event.preventDefault();
         last?.focus();
@@ -482,35 +634,59 @@ export default function Admin({
         first?.focus();
       }
     };
+
     document.addEventListener("keydown", keyboard);
+
     return () => {
       document.documentElement.style.overflow = before;
       document.removeEventListener("keydown", keyboard);
       if (previous?.isConnected) previous.focus({ preventScroll: true });
     };
   }, [sidebar, mobile]);
+
   useEffect(() => {
     if (!dirty) setDraft(clone(content));
   }, [content, dirty]);
+
   useEffect(() => {
     if (!toast) return;
+
     const timer = setTimeout(() => setToast(""), 4000);
     return () => clearTimeout(timer);
   }, [toast]);
+
   useEffect(() => {
     if (!dirty) return;
+
     const before = (event: BeforeUnloadEvent) => {
       event.preventDefault();
     };
+
     window.addEventListener("beforeunload", before);
     return () => window.removeEventListener("beforeunload", before);
   }, [dirty]);
+
+  // Load inbox messages from Supabase
   useEffect(() => {
-    if (auth?.authenticated && !auth.mustChangePassword)
-      api<Message[]>("/admin/messages")
-        .then(setMessages)
-        .catch((error) => setError(errorText(error)));
-  }, [auth, tab]);
+    if (!auth?.authenticated || auth.mustChangePassword) return;
+
+    const loadMessages = async () => {
+      const { data, error } = await supabase
+        .from("contact_messages")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      if (error) {
+        setError(error.message);
+        return;
+      }
+
+      setMessages((data || []) as Message[]);
+    };
+
+    loadMessages();
+  }, [auth?.authenticated, auth?.mustChangePassword, tab]);
+
   const updateProfile = <K extends keyof Profile>(
     key: K,
     value: Profile[K],
@@ -521,6 +697,7 @@ export default function Admin({
     }));
     setDirty(true);
   };
+
   const updateSection = <K extends keyof Content>(
     key: K,
     value: Content[K],
@@ -528,6 +705,7 @@ export default function Admin({
     setDraft((current) => ({ ...current, [key]: value }));
     setDirty(true);
   };
+
   const updatePage = (key: keyof PageContent, value: string) => {
     setDraft((current) => ({
       ...current,
@@ -535,21 +713,40 @@ export default function Admin({
     }));
     setDirty(true);
   };
+
+  // Refresh portfolio content from Supabase
   const refresh = async () => {
-    const updated = await api<Content>("/content");
+    const { data, error } = await supabase
+      .from("portfolio_content")
+      .select("document")
+      .eq("id", 1)
+      .single();
+
+    if (error) throw error;
+
+    const updated = data.document as Content;
     onContentChange(updated);
   };
+
+  // Save portfolio content to Supabase
   const save = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
     setError("");
+
     try {
-      const updated = await api<Content>("/admin/content", {
-        method: "PUT",
-        body: JSON.stringify(draft),
-      });
-      onContentChange(updated);
-      setDraft(clone(updated));
+      const { error } = await supabase
+        .from("portfolio_content")
+        .upsert({
+          id: 1,
+          document: draft,
+          updated_at: new Date().toISOString(),
+        });
+
+      if (error) throw error;
+
+      onContentChange(draft);
+      setDraft(clone(draft));
       setDirty(false);
       setToast("Changes saved and published to the portfolio.");
     } catch (error) {
@@ -558,30 +755,45 @@ export default function Admin({
       setBusy(false);
     }
   };
+
+  // Sign in with Supabase Auth
   const login = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setBusy(true);
     setError("");
+
     try {
-      const next = await api<AuthState>("/auth/login", {
-        method: "POST",
-        body: JSON.stringify(
-          Object.fromEntries(new FormData(event.currentTarget)),
-        ),
+      const form = new FormData(event.currentTarget);
+      const email = String(form.get("email") || "");
+      const password = String(form.get("password") || "");
+
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
       });
-      updateAuth(next);
+
+      if (error) throw error;
+
+      updateAuth({
+        authenticated: true,
+        mustChangePassword: false,
+        csrfToken: "",
+        username: data.user.email,
+      });
     } catch (error) {
       setError(errorText(error));
     } finally {
       setBusy(false);
     }
   };
+
   const leave = () => {
     if (
       !dirty ||
       window.confirm("You have unsaved changes. Leave the studio anyway?")
-    )
+    ) {
       navigate("/");
+    }
   };
 
   if (!auth || !auth.authenticated || auth.mustChangePassword)
@@ -598,6 +810,7 @@ export default function Admin({
           <ArrowLeft size={15} />
           Back to portfolio
         </a>
+
         <div className="auth-composition">
           <div className="auth-story">
             <a
@@ -612,7 +825,9 @@ export default function Admin({
               <span>.</span>
               <span className="studio-label">/ STUDIO</span>
             </a>
+
             <span className="eyebrow">A SPACE FOR YOUR IDEAS</span>
+
             <h1>
               Your work.
               <br />
@@ -620,31 +835,39 @@ export default function Admin({
               <br />
               <span>Your studio.</span>
             </h1>
+
             <p>
               A space to care for all the good things
               <br />
               you’re building.
             </p>
+
             <div className="auth-line" />
+
             <span className="auth-footnote">
               THOUGHTFULLY DESIGNED. ENTIRELY YOURS.
             </span>
           </div>
+
           <div className="auth-form-side">
             {auth?.mustChangePassword ? (
               <>
                 <span className="auth-icon">
                   <LockKeyhole size={26} />
                 </span>
+
                 <span className="eyebrow">FIRST THINGS FIRST</span>
+
                 <h2>
                   Make it yours.
                   <br />
                   Keep it secure.
                 </h2>
+
                 <p>
                   Change the initial password before managing your portfolio.
                 </p>
+
                 <PasswordForm force onAuthChange={updateAuth} />
               </>
             ) : (
@@ -652,13 +875,17 @@ export default function Admin({
                 <span className="auth-icon">
                   <ShieldCheck size={27} />
                 </span>
+
                 <span className="eyebrow">WELCOME BACK</span>
+
                 <h2>
                   A little behind
                   <br />
                   the scenes.
                 </h2>
+
                 <p>Sign in to manage your work and story.</p>
+
                 {!auth && !error ? (
                   <div className="auth-loading">
                     <LoaderCircle className="spin" size={22} />
@@ -666,14 +893,16 @@ export default function Admin({
                   </div>
                 ) : (
                   <form className="admin-form" onSubmit={login}>
-                    <Field label="Username">
+                    <Field label="Email address">
                       <input
-                        name="username"
-                        autoComplete="username"
+                        type="email"
+                        name="email"
+                        autoComplete="email"
                         required
-                        maxLength={100}
+                        maxLength={254}
                       />
                     </Field>
+
                     <Field label="Password">
                       <span className="password-input">
                         <input
@@ -683,10 +912,13 @@ export default function Admin({
                           required
                           maxLength={128}
                         />
+
                         <button
                           type="button"
                           className="icon-button"
-                          onClick={() => setShowPassword((current) => !current)}
+                          onClick={() =>
+                            setShowPassword((current) => !current)
+                          }
                           aria-label={
                             showPassword ? "Hide password" : "Show password"
                           }
@@ -699,11 +931,13 @@ export default function Admin({
                         </button>
                       </span>
                     </Field>
+
                     {error && (
                       <p className="form-error" role="alert">
                         {error}
                       </p>
                     )}
+
                     <button
                       className="button primary"
                       disabled={busy || !auth}
@@ -718,15 +952,30 @@ export default function Admin({
                         </>
                       )}
                     </button>
+
                     {!auth && (
                       <button
                         type="button"
                         className="text-button"
-                        onClick={() => {
+                        onClick={async () => {
                           setError("");
-                          api<AuthState>("/auth/me")
-                            .then(updateAuth)
-                            .catch((error) => setError(errorText(error)));
+
+                          const { data, error } =
+                            await supabase.auth.getSession();
+
+                          if (error) {
+                            setError(error.message);
+                            return;
+                          }
+
+                          const user = data.session?.user;
+
+                          updateAuth({
+                            authenticated: Boolean(user),
+                            mustChangePassword: false,
+                            csrfToken: "",
+                            username: user?.email,
+                          });
                         }}
                       >
                         Try connecting again <ArrowRight size={15} />
@@ -738,6 +987,7 @@ export default function Admin({
             )}
           </div>
         </div>
+
         <div className="auth-copyright">
           &copy; {new Date().getFullYear()} {content.profile.name} / Private
           workspace
@@ -755,7 +1005,9 @@ export default function Admin({
     "contact",
     "language",
   ].includes(tab);
+
   const unread = messages.filter((message) => !message.is_read).length;
+
   const newProject: Project = {
     id: "",
     slug: "",
@@ -772,6 +1024,7 @@ export default function Admin({
     role: "",
     featured: false,
   };
+
   const pageLabels: Record<keyof PageContent, string> = {
     heroGreeting: "Hero: greeting",
     heroLineOne: "Hero: first line",
@@ -790,6 +1043,7 @@ export default function Admin({
     contactDescription: "Contact: description",
     footerNote: "Footer: short note",
   };
+
   return (
     <div className="admin-app">
       <aside
@@ -810,7 +1064,9 @@ export default function Admin({
             {content.profile.brand}
             <span>.</span>
           </a>
+
           <span>STUDIO</span>
+
           <button
             className="icon-button sidebar-close"
             aria-label="Close sidebar"
@@ -819,7 +1075,9 @@ export default function Admin({
             <X size={20} />
           </button>
         </div>
+
         <span className="sidebar-label">YOUR WORKSPACE</span>
+
         <nav aria-label="Studio navigation">
           {tabs.map(({ id, label, icon: Icon }) => (
             <button
@@ -834,23 +1092,28 @@ export default function Admin({
             >
               <Icon size={17} />
               <span>{label}</span>
+
               {id === "inbox" && unread > 0 && (
                 <span className="inbox-count">{unread}</span>
               )}
+
               {tab === id && <ChevronRight size={14} />}
             </button>
           ))}
         </nav>
+
         <div className="sidebar-bottom">
           <div className="storage-status">
             <span className="status-dot" />
-            SQLite connected<span>SERVER-SIDE STORAGE</span>
+            Supabase connected<span>CLOUD STORAGE</span>
           </div>
+
           <button className="sidebar-preview" onClick={leave}>
             <ExternalLink size={16} />
             View website
             <ArrowUpRight size={14} />
           </button>
+
           <button
             className="sidebar-logout"
             onClick={async () => {
@@ -859,11 +1122,21 @@ export default function Admin({
                 !window.confirm("Leave without saving your changes?")
               )
                 return;
+
               try {
-                await api("/auth/logout", { method: "POST" });
+                const { error } = await supabase.auth.signOut();
+
+                if (error) throw error;
+
                 setDirty(false);
-                const next = await api<AuthState>("/auth/me");
-                updateAuth(next);
+                setMessages([]);
+                setActiveMessage(null);
+
+                setAuth({
+                  authenticated: false,
+                  mustChangePassword: false,
+                  csrfToken: "",
+                });
               } catch (error) {
                 setError(errorText(error));
               }
@@ -874,6 +1147,7 @@ export default function Admin({
           </button>
         </div>
       </aside>
+
       {sidebar && (
         <button
           className="sidebar-backdrop"
@@ -881,6 +1155,7 @@ export default function Admin({
           onClick={() => setSidebar(false)}
         />
       )}
+
       <div className="admin-main">
         <header className="admin-topbar">
           <div>
@@ -892,10 +1167,12 @@ export default function Admin({
             >
               <Menu size={21} />
             </button>
+
             <span>Studio</span>
             <ChevronRight size={13} />
             <span>{tabs.find((item) => item.id === tab)?.label}</span>
           </div>
+
           <span className="admin-identity">
             <span className="admin-avatar">
               {content.profile.firstName.slice(0, 1)}
@@ -904,23 +1181,27 @@ export default function Admin({
             <ShieldCheck size={14} />
           </span>
         </header>
+
         <main className="admin-content">
           <div className="admin-page-heading">
             <div>
               <span className="eyebrow">
                 YOUR PORTFOLIO, THOUGHTFULLY MANAGED
               </span>
+
               <h1>
                 {tab === "overview"
                   ? `Hello, ${content.profile.firstName}.`
                   : tabs.find((item) => item.id === tab)?.label}
               </h1>
+
               <p>
                 {tab === "overview"
                   ? "A little space to make a big impression."
                   : "Every small detail contributes to the bigger story."}
               </p>
             </div>
+
             {settingsTab && (
               <div className="admin-save-actions">
                 {dirty && (
@@ -934,6 +1215,7 @@ export default function Admin({
                     Discard changes
                   </button>
                 )}
+
                 <button
                   form="admin-settings"
                   type="submit"
@@ -949,12 +1231,14 @@ export default function Admin({
                 </button>
               </div>
             )}
+
             {settingsTab && (
               <div className="admin-save-bottom">
                 <span>
-                  Changes are saved on the server and published to the
+                  Changes are saved in the cloud and published to the
                   portfolio.
                 </span>
+
                 <button
                   className="button primary small"
                   form="admin-settings"
@@ -970,6 +1254,7 @@ export default function Admin({
                 </button>
               </div>
             )}
+
             {tab === "projects" && (
               <button
                 className="button primary small"
@@ -980,6 +1265,7 @@ export default function Admin({
               </button>
             )}
           </div>
+
           {error && (
             <div className="admin-error-banner" role="alert">
               {error}
@@ -992,26 +1278,31 @@ export default function Admin({
               </button>
             </div>
           )}
+
           {dirty && settingsTab && (
             <p className="unsaved-note">
               <span />
               You have unsaved changes.
             </p>
           )}
+
           {tab === "overview" && (
             <>
               <div className="admin-overview-intro">
                 <div>
                   <span className="eyebrow">A WORK IN PROGRESS. ALWAYS.</span>
+
                   <h2>
                     Good things
                     <br />
                     start here<span>.</span>
                   </h2>
+
                   <p>
-                    Your profile, projects, and story are saved on the server
-                    and visible to visitors. Make this space your own.
+                    Your profile, projects, and story are saved securely in the
+                    cloud and visible to visitors. Make this space your own.
                   </p>
+
                   <button
                     className="text-button animated-link"
                     onClick={() => setTab("profile")}
@@ -1020,6 +1311,7 @@ export default function Admin({
                     <ArrowUpRight size={16} />
                   </button>
                 </div>
+
                 <div className="overview-quick-links">
                   <button onClick={() => setTab("projects")}>
                     <Folder size={23} />
@@ -1031,6 +1323,7 @@ export default function Admin({
                     </span>
                     <ArrowUpRight size={20} />
                   </button>
+
                   <button onClick={() => setTab("skills")}>
                     <Sparkles size={23} />
                     <span>
@@ -1041,6 +1334,7 @@ export default function Admin({
                     </span>
                     <ArrowUpRight size={20} />
                   </button>
+
                   <button onClick={() => setTab("inbox")}>
                     <Mail size={23} />
                     <span>
@@ -1051,8 +1345,10 @@ export default function Admin({
                   </button>
                 </div>
               </div>
+
               <div className="admin-section-top">
                 <h2>Your recent work</h2>
+
                 <button
                   className="text-button"
                   onClick={() => setTab("projects")}
@@ -1061,6 +1357,7 @@ export default function Admin({
                   <ArrowRight size={15} />
                 </button>
               </div>
+
               <div className="admin-project-list">
                 {content.projects.slice(0, 3).map((project) => (
                   <button
@@ -1076,15 +1373,18 @@ export default function Admin({
                     ) : (
                       <ImagePlus size={20} aria-hidden="true" />
                     )}
+
                     <span>
                       <strong>{project.title}</strong>
                       <small>{project.category}</small>
                     </span>
+
                     <span>{project.year}</span>
                     <Pencil size={16} />
                   </button>
                 ))}
               </div>
+
               <p className="admin-placeholder-note">
                 <CircleHelp size={16} />
                 Add your own work and information here to personalize your
@@ -1092,6 +1392,7 @@ export default function Admin({
               </p>
             </>
           )}
+
           {settingsTab && (
             <form
               id="admin-settings"
@@ -1106,6 +1407,7 @@ export default function Admin({
                   onError={setError}
                 />
               )}
+
               {tab === "education" && (
                 <EducationEditor
                   value={draft.education}
@@ -1113,6 +1415,7 @@ export default function Admin({
                   onError={setError}
                 />
               )}
+
               {tab === "frameworks" && (
                 <FrameworkEditor
                   value={draft.frameworks}
@@ -1120,6 +1423,7 @@ export default function Admin({
                   onError={setError}
                 />
               )}
+
               {tab === "profile" && (
                 <>
                   <div className="admin-section-title">
@@ -1132,18 +1436,21 @@ export default function Admin({
                       </p>
                     </div>
                   </div>
+
                   <ImageField
                     value={draft.profile.portrait}
                     onChange={(url) => updateProfile("portrait", url)}
                     label="Profile photo"
                     onError={setError}
                   />
+
                   <ImageField
                     value={draft.profile.portraitHover}
                     onChange={(url) => updateProfile("portraitHover", url)}
                     label="Alternate profile photo"
                     onError={setError}
                   />
+
                   <Field
                     label="Alternate profile photo URL"
                     hint="Use an image with the same pose and crop as the profile photo."
@@ -1155,6 +1462,7 @@ export default function Admin({
                       }
                     />
                   </Field>
+
                   <div className="admin-form-grid">
                     <Field label="Full name">
                       <input
@@ -1166,6 +1474,7 @@ export default function Admin({
                         }
                       />
                     </Field>
+
                     <Field label="First name">
                       <input
                         value={draft.profile.firstName}
@@ -1176,6 +1485,7 @@ export default function Admin({
                         }
                       />
                     </Field>
+
                     <Field label="Wordmark / brand" hint="Without a period.">
                       <input
                         value={draft.profile.brand}
@@ -1186,6 +1496,7 @@ export default function Admin({
                         }
                       />
                     </Field>
+
                     <Field label="Professional title">
                       <input
                         value={draft.profile.role}
@@ -1196,6 +1507,7 @@ export default function Admin({
                         }
                       />
                     </Field>
+
                     <Field label="Location">
                       <input
                         value={draft.profile.location}
@@ -1205,6 +1517,7 @@ export default function Admin({
                         }
                       />
                     </Field>
+
                     <Field label="Profile photo URL">
                       <input
                         value={draft.profile.portrait}
@@ -1214,6 +1527,7 @@ export default function Admin({
                         }
                       />
                     </Field>
+
                     <Field label="Short introduction (hero)" wide>
                       <textarea
                         rows={3}
@@ -1225,6 +1539,7 @@ export default function Admin({
                         }
                       />
                     </Field>
+
                     <Field label="About me" wide>
                       <textarea
                         rows={4}
@@ -1236,6 +1551,7 @@ export default function Admin({
                         }
                       />
                     </Field>
+
                     <Field label="More about me" wide>
                       <textarea
                         rows={4}
@@ -1249,6 +1565,7 @@ export default function Admin({
                   </div>
                 </>
               )}
+
               {tab === "contact" && (
                 <>
                   <div className="admin-section-title">
@@ -1258,6 +1575,7 @@ export default function Admin({
                       <p>Contact details and social links shown to visitors.</p>
                     </div>
                   </div>
+
                   <div className="admin-form-grid">
                     <Field
                       label="Contact email"
@@ -1272,6 +1590,7 @@ export default function Admin({
                         }
                       />
                     </Field>
+
                     {(["github", "linkedin", "figma"] as const).map((key) => (
                       <Field
                         key={key}
@@ -1295,6 +1614,7 @@ export default function Admin({
                       </Field>
                     ))}
                   </div>
+
                   <label className="admin-checkbox">
                     <input
                       type="checkbox"
@@ -1305,6 +1625,7 @@ export default function Admin({
                     />
                     Open to learning and conversations
                   </label>
+
                   <p className="admin-info-note">
                     <Mail size={17} />
                     Contact form messages are stored in the studio inbox; they
@@ -1312,6 +1633,7 @@ export default function Admin({
                   </p>
                 </>
               )}
+
               {tab === "pages" && (
                 <>
                   <div className="admin-section-title">
@@ -1321,6 +1643,7 @@ export default function Admin({
                       <p>Edit headings and microcopy without changing code.</p>
                     </div>
                   </div>
+
                   <div className="admin-form-grid">
                     {(Object.keys(pageLabels) as (keyof PageContent)[]).map(
                       (key) => (
@@ -1348,18 +1671,21 @@ export default function Admin({
                   </div>
                 </>
               )}
+
               {tab === "language" && (
                 <LanguageEditor
                   value={draft.settings}
                   onChange={(value) => updateSection("settings", value)}
                 />
               )}
+
               {tab === "pages" && (
                 <CopyEditor
                   value={draft.copy}
                   onChange={(value) => updateSection("copy", value)}
                 />
               )}
+
               {tab === "skills" && (
                 <>
                   <div className="admin-section-title">
@@ -1372,6 +1698,7 @@ export default function Admin({
                       </p>
                     </div>
                   </div>
+
                   <div className="admin-skills-list">
                     {draft.skills.map((skill, index) => (
                       <div className="admin-skill-editor" key={skill.id}>
@@ -1379,6 +1706,7 @@ export default function Admin({
                           <span>
                             SKILL / {String(index + 1).padStart(2, "0")}
                           </span>
+
                           <div>
                             <button
                               className="icon-button"
@@ -1387,16 +1715,23 @@ export default function Admin({
                               disabled={index === 0}
                               onClick={() => {
                                 const skills = [...draft.skills];
+
                                 [skills[index - 1], skills[index]] = [
                                   skills[index],
                                   skills[index - 1],
                                 ];
-                                setDraft((current) => ({ ...current, skills }));
+
+                                setDraft((current) => ({
+                                  ...current,
+                                  skills,
+                                }));
+
                                 setDirty(true);
                               }}
                             >
                               <ArrowUp size={15} />
                             </button>
+
                             <button
                               className="icon-button"
                               type="button"
@@ -1404,16 +1739,23 @@ export default function Admin({
                               disabled={index === draft.skills.length - 1}
                               onClick={() => {
                                 const skills = [...draft.skills];
+
                                 [skills[index], skills[index + 1]] = [
                                   skills[index + 1],
                                   skills[index],
                                 ];
-                                setDraft((current) => ({ ...current, skills }));
+
+                                setDraft((current) => ({
+                                  ...current,
+                                  skills,
+                                }));
+
                                 setDirty(true);
                               }}
                             >
                               <ArrowDown size={15} />
                             </button>
+
                             <button
                               className="icon-button danger-text"
                               type="button"
@@ -1425,6 +1767,7 @@ export default function Admin({
                                     (item) => item.id !== skill.id,
                                   ),
                                 }));
+
                                 setDirty(true);
                               }}
                             >
@@ -1432,6 +1775,7 @@ export default function Admin({
                             </button>
                           </div>
                         </div>
+
                         <Field label="Skill or interest">
                           <input
                             value={skill.title}
@@ -1446,10 +1790,12 @@ export default function Admin({
                                     : item,
                                 ),
                               }));
+
                               setDirty(true);
                             }}
                           />
                         </Field>
+
                         <Field label="Description">
                           <textarea
                             value={skill.description}
@@ -1467,10 +1813,12 @@ export default function Admin({
                                     : item,
                                 ),
                               }));
+
                               setDirty(true);
                             }}
                           />
                         </Field>
+
                         <Field
                           label="Tools and technologies"
                           hint="Separate items with commas."
@@ -1491,6 +1839,7 @@ export default function Admin({
                                     : item,
                                 ),
                               }));
+
                               setDirty(true);
                             }}
                           />
@@ -1498,6 +1847,7 @@ export default function Admin({
                       </div>
                     ))}
                   </div>
+
                   <button
                     type="button"
                     className="button secondary"
@@ -1514,6 +1864,7 @@ export default function Admin({
                           },
                         ],
                       }));
+
                       setDirty(true);
                     }}
                   >
@@ -1524,12 +1875,14 @@ export default function Admin({
               )}
             </form>
           )}
+
           {tab === "projects" && (
             <>
               <p className="admin-project-description">
                 A collection of work and involvement. Edit a project to update
                 its details and assets.
               </p>
+
               <div className="admin-projects-grid">
                 {content.projects.map((project) => (
                   <article key={project.id} className="admin-project-tile">
@@ -1542,16 +1895,20 @@ export default function Admin({
                       ) : (
                         <ImagePlus size={24} aria-hidden="true" />
                       )}
+
                       {project.featured && <span>FEATURED</span>}
                     </div>
+
                     <div className="admin-project-tile-content">
                       <span className="eyebrow">
                         {[project.category, project.year]
                           .filter(Boolean)
                           .join(" / ")}
                       </span>
+
                       <h2>{project.title}</h2>
                       <p>{project.summary}</p>
+
                       <div>
                         <button
                           className="button secondary small"
@@ -1560,6 +1917,7 @@ export default function Admin({
                           <Pencil size={14} />
                           Edit project
                         </button>
+
                         <a
                           className="icon-button"
                           href={`/projects/${project.slug}`}
@@ -1569,6 +1927,7 @@ export default function Admin({
                         >
                           <Eye size={17} />
                         </a>
+
                         <button
                           className="icon-button danger-text"
                           aria-label={`Delete ${project.title}`}
@@ -1581,10 +1940,12 @@ export default function Admin({
                   </article>
                 ))}
               </div>
+
               {!content.projects.length && (
                 <div className="empty-state">
                   <Folder size={35} />
                   <h2>Your next project starts here.</h2>
+
                   <button
                     className="button primary"
                     onClick={() => setEditing(newProject)}
@@ -1596,26 +1957,30 @@ export default function Admin({
               )}
             </>
           )}
+
           {tab === "security" && (
             <div className="admin-security">
               <div className="admin-section-title">
                 <ShieldCheck size={21} />
+
                 <div>
                   <h2>A secure little corner.</h2>
                   <p>
-                    Passwords are hashed with scrypt. Sessions are stored on the
-                    server and use HttpOnly cookies.
+                    Your account is protected by Supabase Authentication.
+                    Sessions are securely managed by Supabase.
                   </p>
                 </div>
               </div>
+
               <PasswordForm onAuthChange={updateAuth} />
+
               <p className="admin-info-note">
                 <ShieldCheck size={17} />
-                Changing your password also ends admin sessions on other
-                devices.
+                Your password is securely managed by Supabase Authentication.
               </p>
             </div>
           )}
+
           {tab === "inbox" && (
             <div className="admin-inbox">
               <div className="inbox-list">
@@ -1626,15 +1991,20 @@ export default function Admin({
                       className={`inbox-message ${activeMessage?.id === message.id ? "active" : ""} ${!message.is_read ? "unread" : ""}`}
                       onClick={async () => {
                         setActiveMessage(message);
+
                         if (!message.is_read) {
                           try {
-                            await api(`/admin/messages/${message.id}`, {
-                              method: "PATCH",
-                            });
+                            const { error } = await supabase
+                              .from("contact_messages")
+                              .update({ is_read: true })
+                              .eq("id", message.id);
+
+                            if (error) throw error;
+
                             setMessages((current) =>
                               current.map((item) =>
                                 item.id === message.id
-                                  ? { ...item, is_read: 1 }
+                                  ? { ...item, is_read: true }
                                   : item,
                               ),
                             );
@@ -1647,36 +2017,47 @@ export default function Admin({
                       <span className="message-initial">
                         {message.name.charAt(0).toUpperCase()}
                       </span>
+
                       <span>
                         <strong>{message.name}</strong>
                         <small>{message.message.slice(0, 65)}</small>
                       </span>
+
                       <time>
-                        {new Date(message.created_at).toLocaleDateString("en", {
-                          day: "numeric",
-                          month: "short",
-                        })}
+                        {new Date(message.created_at).toLocaleDateString(
+                          "en",
+                          {
+                            day: "numeric",
+                            month: "short",
+                          },
+                        )}
                       </time>
+
                       {!message.is_read && <i />}
                     </button>
                   ))
                 ) : (
                   <div className="empty-state">
                     <Mail size={32} />
+
                     <h3>
                       A good conversation
                       <br />
                       is on its way.
                     </h3>
+
                     <p>Messages from your contact form will appear here.</p>
                   </div>
                 )}
               </div>
+
               <div className="inbox-detail">
                 {activeMessage ? (
                   <>
                     <span className="eyebrow">A NEW CONVERSATION</span>
+
                     <h2>{activeMessage.name}</h2>
+
                     <a
                       className="animated-link"
                       href={`mailto:${activeMessage.email}`}
@@ -1684,13 +2065,19 @@ export default function Admin({
                       {activeMessage.email}
                       <ArrowUpRight size={14} />
                     </a>
+
                     <time>
-                      {new Date(activeMessage.created_at).toLocaleString("en", {
-                        dateStyle: "long",
-                        timeStyle: "short",
-                      })}
+                      {new Date(activeMessage.created_at).toLocaleString(
+                        "en",
+                        {
+                          dateStyle: "long",
+                          timeStyle: "short",
+                        },
+                      )}
                     </time>
+
                     <p>{activeMessage.message}</p>
+
                     <div>
                       <a
                         className="button primary small"
@@ -1699,6 +2086,7 @@ export default function Admin({
                         <Mail size={15} />
                         Reply by email
                       </a>
+
                       <button
                         className="icon-button danger-text"
                         aria-label="Delete message"
@@ -1707,15 +2095,21 @@ export default function Admin({
                             !window.confirm("Permanently delete this message?")
                           )
                             return;
+
                           try {
-                            await api(`/admin/messages/${activeMessage.id}`, {
-                              method: "DELETE",
-                            });
+                            const { error } = await supabase
+                              .from("contact_messages")
+                              .delete()
+                              .eq("id", activeMessage.id);
+
+                            if (error) throw error;
+
                             setMessages((current) =>
                               current.filter(
                                 (message) => message.id !== activeMessage.id,
                               ),
                             );
+
                             setActiveMessage(null);
                             setToast("Message deleted.");
                           } catch (error) {
@@ -1736,8 +2130,10 @@ export default function Admin({
               </div>
             </div>
           )}
+
           <footer className="admin-content-footer">
             <span>{content.profile.brand}. / Studio</span>
+
             <span>
               <ShieldCheck size={12} />
               Your content. Safely stored.
@@ -1745,10 +2141,12 @@ export default function Admin({
           </footer>
         </main>
       </div>
+
       {toast && (
         <div className="admin-toast" role="status">
           <Check size={18} />
           {toast}
+
           <button
             className="icon-button"
             aria-label="Dismiss notification"
@@ -1758,6 +2156,7 @@ export default function Admin({
           </button>
         </div>
       )}
+
       {editing && (
         <ProjectEditor
           key={editing.id || "new"}
@@ -1769,6 +2168,7 @@ export default function Admin({
           }}
         />
       )}
+
       {deleting && (
         <Modal
           title="Delete project"
@@ -1778,11 +2178,14 @@ export default function Admin({
           <span className="delete-symbol">
             <Trash2 size={25} />
           </span>
+
           <h2>Let this one go?</h2>
+
           <p>
             <strong>{deleting.title}</strong> will be permanently deleted from
             the portfolio. This action cannot be undone.
           </p>
+
           <div className="modal-actions">
             <button
               className="button secondary"
@@ -1790,15 +2193,41 @@ export default function Admin({
             >
               Keep project
             </button>
+
             <button
               className="button danger"
               disabled={busy}
               onClick={async () => {
                 setBusy(true);
+
                 try {
-                  await api(`/admin/projects/${deleting.id}`, {
-                    method: "DELETE",
-                  });
+                  const { data, error: fetchError } = await supabase
+                    .from("portfolio_content")
+                    .select("document")
+                    .eq("id", 1)
+                    .single();
+
+                  if (fetchError) throw fetchError;
+
+                  const current = data.document as Content;
+
+                  const updated = {
+                    ...current,
+                    projects: current.projects.filter(
+                      (project) => project.id !== deleting.id,
+                    ),
+                  };
+
+                  const { error: saveError } = await supabase
+                    .from("portfolio_content")
+                    .upsert({
+                      id: 1,
+                      document: updated,
+                      updated_at: new Date().toISOString(),
+                    });
+
+                  if (saveError) throw saveError;
+
                   await refresh();
                   setDeleting(null);
                   setToast("Project deleted.");

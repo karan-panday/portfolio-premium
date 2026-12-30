@@ -1,3 +1,4 @@
+
 import {
   useEffect,
   useRef,
@@ -39,7 +40,7 @@ import Footer from "../components/Footer";
 import MorphPortrait from "../components/MorphPortrait";
 import Signature from "../components/Signature";
 import { EducationSection, FrameworksSection } from "../components/Journey";
-import { api } from "../lib/api";
+import { supabase } from "../lib/supabase";
 import type { Content, Navigate, Project } from "../types";
 
 export function ProjectCard({
@@ -52,10 +53,13 @@ export function ProjectCard({
   index?: number;
 }) {
   const ref = useRef<HTMLAnchorElement>(null);
+
   const tilt = (event: PointerEvent<HTMLAnchorElement>) => {
     if (reducedMotion() || event.pointerType !== "mouse" || !ref.current)
       return;
+
     const box = ref.current.getBoundingClientRect();
+
     gsap.to(ref.current, {
       rotationY: (event.clientX - box.left - box.width / 2) / 160,
       rotationX: -(event.clientY - box.top - box.height / 2) / 180,
@@ -65,6 +69,7 @@ export function ProjectCard({
       overwrite: "auto",
     });
   };
+
   return (
     <a
       ref={ref}
@@ -104,14 +109,17 @@ export function ProjectCard({
           <ArrowUpRight size={21} />
         </span>
       </div>
+
       <div className="project-meta">
         <span>{project.category}</span>
         {project.year && <span>{project.year}</span>}
       </div>
+
       <div className="project-title-row">
         <h3>{project.title}</h3>
         <ArrowUpRight size={24} />
       </div>
+
       <p>{project.summary}</p>
     </a>
   );
@@ -125,17 +133,21 @@ function Projects({
   navigate: Navigate;
 }) {
   const [filter, setFilter] = useState("All projects");
+
   const ordered = [...content.projects].sort(
     (first, second) => Number(second.featured) - Number(first.featured),
   );
+
   const filtered =
     filter === "All projects"
       ? ordered
       : ordered.filter((project) => project.category === filter);
+
   useEffect(() => {
     const timer = setTimeout(() => ScrollTrigger.refresh(), 100);
     return () => clearTimeout(timer);
   }, [filter, content.projects.length]);
+
   const categories = [
     { name: "All projects", label: content.copy.filterAll, icon: Layers },
     ...Array.from(
@@ -151,6 +163,7 @@ function Projects({
             : Code2,
     })),
   ];
+
   return (
     <section className="projects-section section" id="projects">
       <div className="container">
@@ -159,12 +172,15 @@ function Projects({
             <span className="section-index">03 /</span>{" "}
             {content.copy.projectsEyebrow}
           </span>
+
           <h2>
             {content.pages.projectsTitle}
             <sup>({String(content.projects.length).padStart(2, "0")})</sup>
           </h2>
+
           <p>{content.pages.projectsDescription}</p>
         </div>
+
         <div
           className="project-filters"
           role="tablist"
@@ -185,13 +201,16 @@ function Projects({
               onKeyDown={(event) => {
                 if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
                   event.preventDefault();
+
                   const next =
                     (categories.findIndex((item) => item.name === filter) +
                       (event.key === "ArrowRight"
                         ? 1
                         : categories.length - 1)) %
                     categories.length;
+
                   setFilter(categories[next].name);
+
                   document
                     .getElementById(
                       `tab-${categories[next].name.replace(/ /g, "-")}`,
@@ -205,6 +224,7 @@ function Projects({
             </button>
           ))}
         </div>
+
         <div
           className="projects-grid"
           id="projects-panel"
@@ -225,6 +245,7 @@ function Projects({
             <div className="empty-state">{content.copy.projectEmpty}</div>
           )}
         </div>
+
         <p className="projects-footnote" data-reveal>
           {content.copy.projectsFootnote}
           <a href="#contact" className="animated-link">
@@ -240,7 +261,9 @@ function Services({ content }: { content: Content }) {
   const [expanded, setExpanded] = useState<string | null>(
     content.skills[0]?.id || null,
   );
+
   const icons = [Code2, Layers, Sparkles];
+
   return (
     <section className="services-section section" id="skills">
       <div className="container services-layout">
@@ -249,10 +272,13 @@ function Services({ content }: { content: Content }) {
             <span className="section-index">02 /</span>{" "}
             {content.copy.skillsEyebrow}
           </span>
+
           <h2>
             <RevealLines text={content.pages.skillsTitle} />
           </h2>
+
           <p data-reveal>{content.copy.skillsDescription}</p>
+
           <ArrowDownRight
             className="services-arrow"
             size={48}
@@ -261,9 +287,11 @@ function Services({ content }: { content: Content }) {
             data-reveal
           />
         </div>
+
         <div className="services-list">
           {content.skills.map((skill, index) => {
             const Icon = icons[index % icons.length];
+
             return (
               <article
                 className={`service-row ${expanded === skill.id ? "expanded" : ""}`}
@@ -283,6 +311,7 @@ function Services({ content }: { content: Content }) {
                   <span className="service-number">0{index + 1}</span>
                   <Icon className="service-icon" size={22} />
                   <h3>{skill.title}</h3>
+
                   <span className="service-toggle">
                     {expanded === skill.id ? (
                       <Minus size={19} />
@@ -291,6 +320,7 @@ function Services({ content }: { content: Content }) {
                     )}
                   </span>
                 </button>
+
                 <div
                   className="service-body"
                   id={`skill-${skill.id}`}
@@ -316,15 +346,40 @@ function Contact({ content }: { content: Content }) {
   const [status, setStatus] = useState<
     "idle" | "sending" | "success" | "error"
   >("idle");
+
   const [error, setError] = useState("");
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+
     const form = event.currentTarget;
     const values = Object.fromEntries(new FormData(form));
+
+    // Ignore automated submissions caught by the honeypot.
+    if (String(values.website ?? "").trim()) {
+      setStatus("success");
+      form.reset();
+      return;
+    }
+
     setStatus("sending");
     setError("");
+
     try {
-      await api("/messages", { method: "POST", body: JSON.stringify(values) });
+      const name = String(values.name ?? "").trim();
+      const email = String(values.email ?? "").trim();
+      const message = String(values.message ?? "").trim();
+
+      const { error: insertError } = await supabase
+        .from("contact_messages")
+        .insert({
+          name,
+          email,
+          message,
+        });
+
+      if (insertError) throw insertError;
+
       setStatus("success");
       form.reset();
     } catch (error) {
@@ -333,9 +388,11 @@ function Contact({ content }: { content: Content }) {
           ? error.message
           : "Your message could not be sent. Please try again.",
       );
+
       setStatus("error");
     }
   };
+
   return (
     <section className="contact-section section" id="contact">
       <div className="container contact-layout">
@@ -344,10 +401,13 @@ function Contact({ content }: { content: Content }) {
             <span className="section-index">04 /</span>{" "}
             {content.copy.contactEyebrow}
           </span>
+
           <h2>
             <RevealLines text={content.pages.contactTitle} />
           </h2>
+
           <p data-reveal>{content.pages.contactDescription}</p>
+
           {content.profile.email && (
             <a
               className="contact-email animated-link"
@@ -359,28 +419,34 @@ function Contact({ content }: { content: Content }) {
               <ArrowUpRight size={17} />
             </a>
           )}
+
           {content.profile.available !== null && (
             <div className="contact-availability" data-reveal>
               <span
                 className={`status-dot ${content.profile.available ? "" : "unavailable"}`}
               />
+
               {content.profile.available
                 ? content.copy.contactAvailable
                 : content.copy.contactBusy}
             </div>
           )}
         </div>
+
         <div className="contact-form-wrap" data-reveal>
           {status === "success" ? (
             <div className="contact-success" role="status">
               <span className="success-symbol">
                 <Check size={28} />
               </span>
+
               <span className="eyebrow">
                 {content.copy.contactSuccessEyebrow}
               </span>
+
               <h3>{content.copy.contactSuccessTitle}</h3>
               <p>{content.copy.contactSuccessBody}</p>
+
               <button
                 type="button"
                 className="text-button"
@@ -395,9 +461,11 @@ function Contact({ content }: { content: Content }) {
                 <span>{content.copy.contactFormIntro}</span>
                 <ArrowDownRight size={24} />
               </div>
+
               <div className="form-two-col">
                 <label>
                   {content.copy.contactName} <span>*</span>
+
                   <input
                     name="name"
                     placeholder={content.copy.contactNamePlaceholder}
@@ -407,8 +475,10 @@ function Contact({ content }: { content: Content }) {
                     required
                   />
                 </label>
+
                 <label>
                   {content.copy.contactEmail} <span>*</span>
+
                   <input
                     type="email"
                     name="email"
@@ -419,8 +489,10 @@ function Contact({ content }: { content: Content }) {
                   />
                 </label>
               </div>
+
               <label>
                 {content.copy.contactMessage} <span>*</span>
+
                 <textarea
                   name="message"
                   placeholder={content.copy.contactMessagePlaceholder}
@@ -430,17 +502,21 @@ function Contact({ content }: { content: Content }) {
                   required
                 />
               </label>
+
               <label className="honeypot" aria-hidden="true">
                 Website
                 <input name="website" tabIndex={-1} autoComplete="off" />
               </label>
+
               {error && (
                 <p className="form-error" role="alert">
                   {error}
                 </p>
               )}
+
               <div className="contact-form-bottom">
                 <span>{content.copy.contactPrivacy}</span>
+
                 <Magnetic>
                   <button
                     className="button primary"
@@ -450,6 +526,7 @@ function Contact({ content }: { content: Content }) {
                     {status === "sending"
                       ? content.copy.contactSending
                       : content.copy.contactSubmit}
+
                     {status === "sending" ? (
                       <LoaderCircle size={16} className="spin" />
                     ) : (
@@ -476,18 +553,24 @@ export default function Portfolio({
   entranceDelay: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+
   usePortfolioMotion(ref, entranceDelay);
+
   const { profile, pages } = content;
+
   return (
     <div ref={ref} className="portfolio">
       <div className="scroll-progress" aria-hidden="true">
         <span data-scroll-progress />
       </div>
+
       <ProjectCursor label={content.copy.projectView} />
+
       <main>
         <section className="hero" id="home">
           <div className="hero-stars" aria-hidden="true" />
           <div className="hero-orbit" aria-hidden="true" />
+
           <div className="container hero-layout">
             <div className="hero-words">
               <div className="hero-eyebrow hero-line">
@@ -495,6 +578,7 @@ export default function Portfolio({
                   <span className="tiny-cross">+</span> {pages.heroEyebrow}
                 </span>
               </div>
+
               <h1>
                 <span className="hero-line hero-greeting">
                   <span>
@@ -505,25 +589,31 @@ export default function Portfolio({
                     </strong>
                   </span>
                 </span>
+
                 <span className="hero-line">
                   <span>{pages.heroLineOne}</span>
                 </span>
+
                 <span className="hero-line">
                   <span className="hero-last-line">{pages.heroLineTwo}</span>
                 </span>
               </h1>
+
               <p className="hero-copy">{profile.intro}</p>
+
               <div className="hero-actions">
                 <Magnetic>
                   <a className="button primary" href="#projects">
                     {content.copy.heroExplore} <ArrowUpRight size={17} />
                   </a>
                 </Magnetic>
+
                 <Magnetic>
                   <a className="button secondary" href="#contact">
                     {content.copy.heroContact} <ArrowRight size={16} />
                   </a>
                 </Magnetic>
+
                 {profile.figma && (
                   <Magnetic>
                     <a
@@ -539,10 +629,13 @@ export default function Portfolio({
               </div>
             </div>
           </div>
+
           <Lanyard profile={profile} card={content.card} />
+
           <div className="container hero-bottom">
             <div className="hero-socials">
               <span>{content.copy.findMe}</span>
+
               {profile.github && (
                 <a
                   href={profile.github}
@@ -553,6 +646,7 @@ export default function Portfolio({
                   <Github size={18} />
                 </a>
               )}
+
               {profile.linkedin && (
                 <a
                   href={profile.linkedin}
@@ -563,6 +657,7 @@ export default function Portfolio({
                   <Linkedin size={18} />
                 </a>
               )}
+
               {profile.figma && (
                 <a
                   href={profile.figma}
@@ -574,11 +669,13 @@ export default function Portfolio({
                 </a>
               )}
             </div>
+
             <a href="#about" className="scroll-indicator">
               <Mouse size={17} />
               <span>{content.copy.scrollLabel}</span>
               <ArrowDown size={14} />
             </a>
+
             {profile.location && (
               <span className="hero-location">
                 {content.copy.heroLocationLabel}{" "}
@@ -587,6 +684,7 @@ export default function Portfolio({
             )}
           </div>
         </section>
+
         <section className="about-section section" id="about">
           <div className="container">
             <div className="section-heading centered" data-reveal>
@@ -594,16 +692,20 @@ export default function Portfolio({
                 <span className="section-index">01 /</span>{" "}
                 {content.copy.aboutEyebrow}
               </span>
+
               <h2>{pages.aboutTitle}</h2>
             </div>
+
             <div className="about-layout">
               <div className="about-intro">
                 <span className="small-greeting" data-reveal>
                   {content.copy.aboutSmallGreeting}
                 </span>
+
                 <h3>
                   <RevealLines text={pages.aboutHeadline} />
                 </h3>
+
                 <a
                   href="#contact"
                   className="text-button animated-link"
@@ -612,6 +714,7 @@ export default function Portfolio({
                   {content.copy.aboutMeet} <ArrowUpRight size={17} />
                 </a>
               </div>
+
               <div className="about-portrait" data-image-reveal>
                 <MorphPortrait
                   src={profile.portrait}
@@ -621,12 +724,15 @@ export default function Portfolio({
                   signatureImage={content.card.signatureImage}
                   parallax
                 />
+
                 <span className="portrait-corner tl" />
                 <span className="portrait-corner br" />
               </div>
+
               <div className="about-description">
                 <p data-reveal>{profile.about}</p>
                 <p data-reveal>{profile.aboutMore}</p>
+
                 <div className="about-signature" data-reveal>
                   <Signature
                     text={content.card.signatureText}
@@ -636,23 +742,27 @@ export default function Portfolio({
                 </div>
               </div>
             </div>
+
             <div className="about-bottom" data-reveal>
               <span>
                 <span className="status-dot" />
                 {content.copy.aboutLearning}
               </span>
+
               <a className="animated-link" href="#skills">
                 {content.copy.aboutToolkit} <ChevronDown size={14} />
               </a>
             </div>
           </div>
         </section>
+
         <EducationSection content={content} />
         <Services content={content} />
         <FrameworksSection content={content} />
         <Projects content={content} navigate={navigate} />
         <Contact content={content} />
       </main>
+
       <Footer content={content} navigate={navigate} />
     </div>
   );
