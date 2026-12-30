@@ -5,7 +5,6 @@ A React and TypeScript portfolio for Karan Panday, a BCA student, web developer,
 Website: <https://www.karanpanday.com.np>  
 GitHub: <https://github.com/karan-panday>  
 LinkedIn: <https://www.linkedin.com/in/karan-panday-334562432/>  
-Figma: <https://www.figma.com/design/CIw9vAsVboBD9N0mrNuctI/lab?node-id=0-1&p=f&t=9Bh5B9EO1XUXpESo-0>
 
 ## Run locally
 
